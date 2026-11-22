@@ -196,7 +196,7 @@ const driverProfileComplete =
 if (!driverProfileComplete) {
   return res.status(403).json({
     error:
-      "Complete your driver profile before requesting a booking. Add your name, phone number, city, gig platform, profile photo, and a short bio.",
+      "Complete your driver profile before requesting a booking. Add your name, phone number, city, at least one gig platform, a profile photo, and a bio of at least 20 characters.",
     code: "DRIVER_PROFILE_INCOMPLETE",
   });
 }
@@ -290,7 +290,13 @@ const earliestPickupAt = DateTime.now()
 
 if (pickupAt.toMillis() < earliestPickupAt.toMillis()) {
   return res.status(400).json({
-    error: `This vehicle requires at least ${advanceNoticeMinutes} minutes of advance notice.`,
+    error: `This host requires bookings at least ${
+      advanceNoticeMinutes % 1440 === 0
+        ? `${advanceNoticeMinutes / 1440} ${advanceNoticeMinutes === 1440 ? "day" : "days"}`
+        : advanceNoticeMinutes % 60 === 0
+          ? `${advanceNoticeMinutes / 60} ${advanceNoticeMinutes === 60 ? "hour" : "hours"}`
+          : `${advanceNoticeMinutes} ${advanceNoticeMinutes === 1 ? "minute" : "minutes"}`
+    } before pickup. Please select a later pickup date or time.`,
   });
 }
 
@@ -441,7 +447,7 @@ if (blockedDatesError) {
 
 if (blockedDates?.length) {
   return res.status(400).json({
-    error: "Vehicle is blocked by the host for selected dates.",
+    error: "This vehicle is unavailable on the selected dates. Please choose different rental dates.",
   });
 }
 
@@ -496,7 +502,11 @@ insurance_total_cents: insuranceTotalCents,
 
     
          if (error) {
-      return res.status(400).json({ error: error.message });
+      console.error("BOOKING CREATE DATABASE ERROR:", error);
+      return res.status(500).json({
+        error: "We couldn't complete your booking request. Please try again. If the problem continues, contact GigRide Support.",
+        code: "BOOKING_CREATE_FAILED",
+      });
     }
 
     // 💬 create conversation for host/driver messaging
