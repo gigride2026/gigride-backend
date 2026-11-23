@@ -66,7 +66,7 @@ router.post("/api/bookings/:id/cancel", async (req, res) => {
     const { data: booking, error: bErr } = await supabaseAdmin
       .from("bookings")
       .select(
-        "id,status,driver_id,host_id,vehicle_id,start_date,payment_intent_id,amount_paid_cents,total_amount_cents"
+        "id,status,driver_id,host_id,vehicle_id,start_date,payment_intent_id,amount_paid_cents,total_amount_cents,payment_status,deposit_paid,host_approved"
       )
       .eq("id", bookingId)
       .single();
@@ -92,6 +92,27 @@ router.post("/api/bookings/:id/cancel", async (req, res) => {
         status: booking.status,
         message: "No changes (terminal status).",
       });
+    }
+
+    // Driver self-service cancellation is limited to unpaid requests.
+    // Paid bookings require the separate Square refund workflow.
+    if (isDriver) {
+      const amountPaid = Number(booking.amount_paid_cents ?? 0);
+
+      if (
+        booking.status !== "requested" ||
+        booking.host_approved === true ||
+        !Number.isFinite(amountPaid) ||
+        amountPaid < 0 ||
+        amountPaid > 0 ||
+        booking.payment_intent_id ||
+        booking.deposit_paid === true ||
+        String(booking.payment_status || "").toLowerCase() === "paid"
+      ) {
+        return res.status(409).json({
+          error: "This booking cannot be cancelled through self-service. Please contact GigRide Support.",
+        });
+      }
     }
 
     // 4) Determine host policy (stored on vehicle)
@@ -120,10 +141,9 @@ const hoursBeforeStart = Math.max(0, hoursBeforeStartRaw);
 
     // 6) Determine paid amount
     const paidCents =
-      Number.isFinite(booking.amount_paid_cents) && booking.amount_paid_cents !== null
-        ? Number(booking.amount_paid_cents)
-        : Number.isFinite(booking.total_amount_cents) && booking.total_amount_cents !== null
-        ? Number(booking.total_amount_cents)
+      Number.isFinite(booking.amount_paid_cents) &&
+      booking.amount_paid_cents !== null
+        ? Math.max(0, Number(booking.amount_paid_cents))
         : 0;
 
     // 7) Refund percent rules
@@ -157,14 +177,26 @@ if (refundCents > 0) {
         cancellation_reason: reason || null, // remove if you don't have this column
       })
       .eq("id", booking.id)
+      .eq("status", booking.status)
+      .or(
+        booking.host_approved === null
+          ? "host_approved.is.null"
+          : `host_approved.eq.${booking.host_approved}`
+      )
       .select("id,status,cancelled_at,cancelled_by,refund_cents,cancellation_fee_cents")
-      .single();
+      .maybeSingle();
 
     if (uErr) {
       return res.status(500).json({
         error: "Booking update failed",
         details: uErr.message,
         stripe_refund_id: refundResult?.id || null,
+      });
+    }
+
+    if (!updated) {
+      return res.status(409).json({
+        error: "Booking status changed. Refresh your bookings and try again.",
       });
     }
 

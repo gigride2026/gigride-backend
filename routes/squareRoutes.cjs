@@ -401,6 +401,14 @@ router.post("/create-payment-link", authMiddleware, async (req, res) => {
       });
     }
 
+    // Never create a new Square checkout for a cancelled or
+    // otherwise ineligible booking.
+    if (!["pending", "deposit_paid"].includes(booking.status)) {
+      return res.status(409).json({
+        error: "This booking is not eligible for payment.",
+      });
+    }
+
     if (payment_type === "deposit" && booking.deposit_paid === true) {
       return res.status(409).json({ error: "Security deposit is already paid." });
     }
