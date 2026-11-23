@@ -213,9 +213,17 @@ if (!driverProfileComplete) {
     }
 
     if (vehicle.is_test_vehicle) {
-  return res.status(403).json({
-    error: "This vehicle is not available for public booking.",
-  });
+  const allowedTestDriverId = "d6812994-6698-463c-9b24-6d60470b5f77";
+  const allowedTestVehicleId = "ab54d7e3-99c7-4243-897d-d8a6658b709d";
+
+  if (
+    driver_id !== allowedTestDriverId ||
+    vehicle_id !== allowedTestVehicleId
+  ) {
+    return res.status(403).json({
+      error: "This vehicle is not available for public booking.",
+    });
+  }
 }
 
 if (!start_date || !end_date) {
