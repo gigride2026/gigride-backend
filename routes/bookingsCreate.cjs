@@ -591,9 +591,9 @@ try {
 
   if (ownerUserId) {
     const bookingValueCents = Number(finalTotal || 0);
-    const platformRevenueCents = Math.round(
-      bookingValueCents * 0.08
-    );
+    const driverFeeCents = Math.round(bookingValueCents * 0.08);
+    const hostFeeCents = Math.round(bookingValueCents * 0.08);
+    const platformRevenueCents = driverFeeCents + hostFeeCents;
 
     const bookingValue = (
       bookingValueCents / 100
