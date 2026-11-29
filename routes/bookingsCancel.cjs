@@ -115,6 +115,25 @@ router.post("/api/bookings/:id/cancel", async (req, res) => {
       }
     }
 
+    // Host self-service rejection is limited to unpaid booking requests.
+    if (isHost) {
+      const amountPaid = Number(booking.amount_paid_cents ?? 0);
+
+      if (
+        booking.status !== "requested" ||
+        booking.host_approved === true ||
+        !Number.isFinite(amountPaid) ||
+        amountPaid !== 0 ||
+        booking.payment_intent_id ||
+        booking.deposit_paid === true ||
+        String(booking.payment_status || "").toLowerCase() !== "unpaid"
+      ) {
+        return res.status(409).json({
+          error: "This booking cannot be declined through self-service. Please contact GigRide Support.",
+        });
+      }
+    }
+
     // 4) Determine host policy (stored on vehicle)
     let policy = "moderate";
     if (booking.vehicle_id) {
@@ -179,6 +198,26 @@ if (refundCents > 0) {
       .eq("id", booking.id)
       .eq("status", booking.status)
       .or(
+        booking.amount_paid_cents === null
+          ? "amount_paid_cents.is.null"
+          : `amount_paid_cents.eq.${booking.amount_paid_cents}`
+      )
+      .or(
+        booking.payment_intent_id === null
+          ? "payment_intent_id.is.null"
+          : `payment_intent_id.eq.${booking.payment_intent_id}`
+      )
+      .or(
+        booking.deposit_paid === null
+          ? "deposit_paid.is.null"
+          : `deposit_paid.eq.${booking.deposit_paid}`
+      )
+      .or(
+        booking.payment_status === null
+          ? "payment_status.is.null"
+          : `payment_status.eq.${booking.payment_status}`
+      )
+      .or(
         booking.host_approved === null
           ? "host_approved.is.null"
           : `host_approved.eq.${booking.host_approved}`
@@ -203,7 +242,8 @@ if (refundCents > 0) {
     // ✅ 10) Write audit event (NOW in the correct spot)
     // Non-blocking: if booking_events table/columns aren't ready, it won't break cancellation.
     try {
-      await supabaseAdmin.from("booking_events").insert({
+      const { error: auditError } = await supabaseAdmin
+        .from("booking_events").insert({
         booking_id: booking.id,
         event_type: "booking_cancelled",
         actor_role: cancelledBy, // "driver" or "host"
@@ -220,8 +260,49 @@ if (refundCents > 0) {
           previous_status: booking.status,
         },
       });
+      if (auditError) {
+        console.error(
+          "Booking cancellation audit insert failed:",
+          booking.id,
+          auditError.message
+        );
+      }
     } catch (e) {
-      console.log("booking_events insert failed:", e.message);
+      console.error(
+        "Booking cancellation audit exception:",
+        booking.id,
+        e.message
+      );
+    }
+
+    // Notify the driver when a host declines their booking request.
+    if (booking.status === "requested" && isHost) {
+      try {
+        const { notifyUser } = require("../utils/pushNotifications.cjs");
+
+        const result = await notifyUser({
+          supabaseAdmin,
+          userId: booking.driver_id,
+          title: "GigRide Booking Update",
+          body: "Unfortunately, the host declined your booking request. Browse GigRide to find another available vehicle.",
+          data: {
+            type: "booking_declined",
+            bookingId: booking.id,
+          },
+        });
+
+        if (!result?.ok) {
+          console.warn(
+            "Driver decline push not accepted:",
+            result?.error
+          );
+        }
+      } catch (notificationError) {
+        console.error(
+          "Driver decline notification failed:",
+          notificationError?.message || notificationError
+        );
+      }
     }
 
     // Notify GigRide owner when a host declines a booking request.
